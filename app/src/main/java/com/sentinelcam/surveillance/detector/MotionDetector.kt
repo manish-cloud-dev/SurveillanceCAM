@@ -27,7 +27,7 @@ class MotionDetector(
     private val cooldownMs: Long = 5_000L
 ) {
     companion object {
-        private const val MODEL_FILE = "efficientdet_lite0_int8.tflite"
+        private const val MODEL_FILE = "efficientdet_lite2_int8.tflite"
         private val VEHICLE_LABELS = setOf("car", "motorcycle", "bus", "truck", "bicycle")
     }
 
