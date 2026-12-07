@@ -3,7 +3,7 @@ package com.sentinelcam.surveillance.detector
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
-import com.google.ai.edge.litert.Interpreter
+import org.tensorflow.lite.Interpreter
 import com.sentinelcam.surveillance.data.MotionSensitivity
 import java.io.FileInputStream
 import java.nio.ByteBuffer
