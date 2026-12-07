@@ -34,7 +34,8 @@ class MotionDetector(
     private val cooldownMs: Long = 5_000L
 ) {
     companion object {
-        private const val MODEL_FILE = "mobilenet_v3_small.tflite" 
+        private const val MODEL_FILE = "efficientdet_lite0.tflite" 
+        //"mobilenet_v3_small.tflite" 
         //"efficientdet_lite2_int8.tflite"
         private val VEHICLE_IDS = mapOf(1 to "bicycle", 2 to "car", 3 to "motorcycle", 5 to "bus", 7 to "truck")
     }
