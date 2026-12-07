@@ -141,3 +141,195 @@ class EmbeddedHttpServer(
 
     private fun parseQueryParam(query: String, key: String): String? =
         query.split("&").firstOrNull { it.startsWith("$key=") }?.substringAfter("=")
+    private suspend fun streamMjpeg(client: Socket, out: BufferedOutputStream) {
+        client.soTimeout = 0
+        val boundary = "sentinel_frame_boundary"
+        val headers = (
+            "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: multipart/x-mixed-replace; boundary=$boundary\r\n" +
+                "Cache-Control: no-cache, no-store, must-revalidate\r\n" +
+                "Pragma: no-cache\r\n" +
+                "Connection: close\r\n\r\n"
+            ).toByteArray(StandardCharsets.UTF_8)
+        out.write(headers)
+        out.flush()
+
+        while (isRunning && !client.isClosed) {
+            val state = handler.getCurrentState()
+            if (!state.isWifiConnected || !state.isStreamingActive) {
+                delay(500L)
+                continue
+            }
+            val frame = handler.getLatestJpegFrame()
+            if (frame != null && frame.isNotEmpty()) {
+                try {
+                    val partHeader = (
+                        "--$boundary\r\n" +
+                            "Content-Type: image/jpeg\r\n" +
+                            "Content-Length: ${frame.size}\r\n\r\n"
+                        ).toByteArray(StandardCharsets.UTF_8)
+                    out.write(partHeader)
+                    out.write(frame)
+                    out.write("\r\n".toByteArray(StandardCharsets.UTF_8))
+                    out.flush()
+                } catch (_: Exception) {
+                    break
+                }
+            }
+            val intervalMs = (1000L / state.targetFps.coerceAtLeast(1)).coerceAtLeast(50L)
+            delay(intervalMs)
+        }
+    }
+
+    private fun sendSnapshot(out: BufferedOutputStream) {
+        val jpeg = handler.getLatestJpegFrame()
+        if (jpeg == null || jpeg.isEmpty()) {
+            sendNotFound(out)
+            return
+        }
+        val headers = (
+            "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: image/jpeg\r\n" +
+                "Content-Length: ${jpeg.size}\r\n" +
+                "Cache-Control: no-cache\r\n" +
+                "Connection: close\r\n\r\n"
+            ).toByteArray(StandardCharsets.UTF_8)
+        out.write(headers)
+        out.write(jpeg)
+        out.flush()
+    }
+
+    private fun sendUnauthorized(out: BufferedOutputStream) {
+        val body = "401 Unauthorized"
+        val response = (
+            "HTTP/1.1 401 Unauthorized\r\n" +
+                "WWW-Authenticate: Basic realm=\"SentinelCam Command Center\"\r\n" +
+                "Content-Type: text/plain\r\n" +
+                "Content-Length: ${body.length}\r\n" +
+                "Connection: close\r\n\r\n$body"
+            ).toByteArray(StandardCharsets.UTF_8)
+        out.write(response)
+        out.flush()
+    }
+
+    private fun sendNotFound(out: BufferedOutputStream) {
+        val body = "404 Not Found"
+        val response = (
+            "HTTP/1.1 404 Not Found\r\n" +
+                "Content-Type: text/plain\r\n" +
+                "Content-Length: ${body.length}\r\n" +
+                "Connection: close\r\n\r\n$body"
+            ).toByteArray(StandardCharsets.UTF_8)
+        out.write(response)
+        out.flush()
+    }
+
+    private fun sendJson(out: BufferedOutputStream, json: String) {
+        val bytes = json.toByteArray(StandardCharsets.UTF_8)
+        val headers = (
+            "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: application/json; charset=utf-8\r\n" +
+                "Content-Length: ${bytes.size}\r\n" +
+                "Cache-Control: no-cache\r\n" +
+                "Connection: close\r\n\r\n"
+            ).toByteArray(StandardCharsets.UTF_8)
+        out.write(headers)
+        out.write(bytes)
+        out.flush()
+    }
+
+    private fun sendHtml(out: BufferedOutputStream, html: String) {
+        val bytes = html.toByteArray(StandardCharsets.UTF_8)
+        val headers = (
+            "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: text/html; charset=utf-8\r\n" +
+                "Content-Length: ${bytes.size}\r\n" +
+                "Cache-Control: no-cache\r\n" +
+                "Connection: close\r\n\r\n"
+            ).toByteArray(StandardCharsets.UTF_8)
+        out.write(headers)
+        out.write(bytes)
+        out.flush()
+    }
+
+    private fun buildStatusJson(): String {
+        val s = handler.getCurrentState()
+        val tempStr = String.format(Locale.US, "%.1f", s.temperatureCelsius)
+        return """{"motion":${s.motionDetected},"battery":${s.batteryPercent},"temp":$tempStr,"fps":${s.targetFps},"quality":${s.jpegQuality},"sens":${s.sensitivity.ordinal},"torch":${s.isTorchOn},"front":${s.isFrontCamera},"snapshots":${s.snapshotsTaken}}"""
+    }
+
+    private fun buildDashboardHtml(): String {
+        val s = handler.getCurrentState()
+        return """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SentinelCam Command Center</title>
+<style>
+body{margin:0;background:#0A0E14;color:#E6EDF3;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;padding:16px}
+.wrap{width:100%;max-width:640px}
+.card{background:#161B22;border:1px solid #30363D;border-radius:12px;padding:14px;margin-bottom:12px}
+.hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.badge{padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;background:#1F6FEB}
+.alert{background:#DA3633}
+img{width:100%;border-radius:8px;background:#000;display:block;min-height:220px;object-fit:contain}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+button{background:#21262D;color:#E6EDF3;border:1px solid #30363D;border-radius:8px;padding:12px;font-weight:600;cursor:pointer}
+button:active{background:#30363D}
+.row{display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:12px}
+input[type=range]{flex:1;accent-color:#00E5FF}
+select{background:#21262D;color:#E6EDF3;border:1px solid #30363D;padding:8px;border-radius:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="hdr">
+      <strong>SENTINEL CAM // LIVE</strong>
+      <span id="mot" class="badge">CLEAR</span>
+    </div>
+    <img src="/stream" alt="Live Stream" />
+    <div class="row" style="font-size:13px;color:#8B949E">
+      <span id="bat">Battery: ${s.batteryPercent}%</span>
+      <span id="tmp">Temp: ${s.temperatureCelsius}°C</span>
+      <span id="fps">FPS: ${s.targetFps}</span>
+    </div>
+  </div>
+  <div class="card">
+    <div class="grid">
+      <button onclick="api('/api/flip')">Flip Cam</button>
+      <button onclick="api('/api/torch')">Toggle Torch</button>
+      <button onclick="api('/api/snapshot')">Snapshot</button>
+    </div>
+    <div class="row">
+      <label>Quality (<span id="qv">${s.jpegQuality}</span>%)</label>
+      <input type="range" min="20" max="95" value="${s.jpegQuality}" oninput="document.getElementById('qv').innerText=this.value" onchange="api('/api/quality?v='+this.value)">
+    </div>
+    <div class="row">
+      <label>Motion Sensitivity</label>
+      <select id="sens" onchange="api('/api/sensitivity?v='+this.value)">
+        <option value="0">Off</option><option value="1">Low</option>
+        <option value="2">Medium</option><option value="3">High</option>
+      </select>
+    </div>
+  </div>
+</div>
+<script>
+document.getElementById('sens').value='${s.sensitivity.ordinal}';
+function api(u){fetch(u).then(()=>poll());}
+function poll(){fetch('/api/status').then(r=>r.json()).then(d=>{
+  const m=document.getElementById('mot');
+  m.innerText=d.motion?'MOTION DETECTED':'CLEAR';
+  m.className=d.motion?'badge alert':'badge';
+  document.getElementById('bat').innerText='Battery: '+d.battery+'%';
+  document.getElementById('tmp').innerText='Temp: '+d.temp+'°C';
+  document.getElementById('fps').innerText='FPS: '+d.fps;
+}).catch(()=>{});}
+setInterval(poll,2000);
+</script>
+</body>
+</html>
+        """.trimIndent()
+    }
+}
