@@ -2,6 +2,7 @@ package com.sentinelcam.surveillance.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.sentinelcam.surveillance.detector.DetectedTarget
 
 enum class MotionSensitivity(val label: String, val confidenceThreshold: Float) {
     LOW("Low", 0.65f),
@@ -28,6 +29,9 @@ data class SurveillanceState(
     val sensitivity: MotionSensitivity = MotionSensitivity.MEDIUM,
     val motionDetected: Boolean = false,
     val detectedLabel: String = "",
+    val detectedTargets: List<DetectedTarget> = emptyList(),
+    val analysisWidth: Int = 0,
+    val analysisHeight: Int = 0,
     val lastMotionTimestamp: Long = 0L,
     val snapshotsTaken: Int = 0,
     val batteryPercent: Int = 100,
