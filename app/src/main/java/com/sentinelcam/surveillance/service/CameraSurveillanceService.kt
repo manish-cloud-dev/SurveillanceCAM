@@ -404,6 +404,14 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
         _sharedState.update { it.copy(detectVehicles = enabled) }
     }
 
+    fun onSetModel(modelFile: String) {
+        prefs.modelFile = modelFile
+        motionDetector.selectedModel = modelFile
+        motionDetector.reset()
+        _sharedState.update { it.copy(modelFile = modelFile) }
+    }
+
+
     fun updateCredentials(user: String, pass: String) {
         prefs.username = user
         prefs.password = pass
