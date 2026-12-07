@@ -297,6 +297,7 @@ private fun PreviewCard(
                                         AndroidView(
                         factory = { ctx ->
                             PreviewView(ctx).apply {
+                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                                 scaleType = PreviewView.ScaleType.FIT_CENTER
                                 onSurfaceProviderReady(surfaceProvider)
                             }
