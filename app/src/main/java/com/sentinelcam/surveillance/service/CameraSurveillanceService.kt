@@ -329,14 +329,18 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
                     snapCount++
                 }
             }
-            _sharedState.update {
+                        _sharedState.update {
                 it.copy(
                     motionDetected = motion.isMotion,
                     detectedLabel = motion.primaryCategory,
+                    detectedTargets = motion.targets,
+                    analysisWidth = motion.frameWidth,
+                    analysisHeight = motion.frameHeight,
                     lastMotionTimestamp = if (motion.isMotion) now else it.lastMotionTimestamp,
                     snapshotsTaken = snapCount
                 )
             }
+
         } finally {
             image.close()
         }
