@@ -69,7 +69,8 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
     
-    implementation(libs.google.mlkit.objectdetection)
+    implementation(libs.google.mlkit.objectdetection.custom)
+
 
 }
 
