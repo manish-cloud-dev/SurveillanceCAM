@@ -6,9 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -68,6 +71,7 @@ class MainActivity : ComponentActivity() {
         hasCameraPermission = cameraGranted
         if (cameraGranted) {
             bindSurveillanceService()
+            requestBatteryOptimizationExemption()
         }
     }
 
@@ -106,6 +110,8 @@ class MainActivity : ComponentActivity() {
                             onToggleStealth = { surveillanceService?.setStealthMode(it) },
                             onQualityChange = { surveillanceService?.onSetQuality(it) },
                             onSensitivityChange = { surveillanceService?.onSetSensitivity(it) },
+                            onToggleHumans = { surveillanceService?.onSetDetectHumans(it) },
+                            onToggleVehicles = { surveillanceService?.onSetDetectVehicles(it) },
                             onSaveCredentials = { u, p -> surveillanceService?.updateCredentials(u, p) },
                             onSurfaceProviderReady = { sp ->
                                 pendingSurfaceProvider = sp
@@ -131,6 +137,19 @@ class MainActivity : ComponentActivity() {
         permissionLauncher.launch(perms)
     }
 
+    private fun requestBatteryOptimizationExemption() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+            runCatching {
+                val intent = Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(intent)
+            }
+        }
+    }
+
     private fun sendServiceAction(action: String) {
         if (!checkCameraPermission()) {
             requestRequiredPermissions()
@@ -152,20 +171,6 @@ class MainActivity : ComponentActivity() {
         val intent = Intent(this, CameraSurveillanceService::class.java)
         bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
     }
-
-    private fun requestBatteryOptimizationExemption() {
-         val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-         if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-             runCatching {
-                val intent = Intent(
-                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                android.net.Uri.parse("package:$packageName")
-              )
-              startActivity(intent)
-             }
-         }
-    }
-
 
     private fun quitAppCompletely() {
         if (isBound) {
@@ -212,3 +217,4 @@ private fun PermissionGateScreen(onGrantClick: () -> Unit) {
         }
     }
 }
+
