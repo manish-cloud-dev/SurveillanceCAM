@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sentinelcam.surveillance.detector.MotionDetector
 import com.sentinelcam.surveillance.service.CameraSurveillanceService
 import com.sentinelcam.surveillance.ui.DashboardScreen
 import com.sentinelcam.surveillance.ui.SentinelCamTheme
@@ -98,8 +100,14 @@ class MainActivity : ComponentActivity() {
                         PermissionGateScreen(onGrantClick = { requestRequiredPermissions() })
                     } else {
                         val state by CameraSurveillanceService.sharedState.collectAsStateWithLifecycle()
+                        val availableModels = remember {
+                            MotionDetector.getAvailableModels(this@MainActivity)
+                        }
+
                         DashboardScreen(
                             state = state,
+                            availableModels = availableModels,
+                            onModelChange = { surveillanceService?.onSetModel(it) },
                             onStartService = { sendServiceAction(CameraSurveillanceService.ACTION_START) },
                             onStopService = { sendServiceAction(CameraSurveillanceService.ACTION_STOP) },
                             onRestartService = { sendServiceAction(CameraSurveillanceService.ACTION_RESTART) },
@@ -142,7 +150,7 @@ class MainActivity : ComponentActivity() {
         if (!pm.isIgnoringBatteryOptimizations(packageName)) {
             runCatching {
                 val intent = Intent(
-                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMATIONS,
                     Uri.parse("package:$packageName")
                 )
                 startActivity(intent)
@@ -202,19 +210,17 @@ private fun PermissionGateScreen(onGrantClick: () -> Unit) {
         Text(
             text = "Camera Permission Required",
             style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "SentinelCam requires Camera access (and Notification access on Android 13+) to run 24/7 foreground surveillance safely.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "SentinelCam needs camera access to monitor and stream live surveillance footage.",
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(24.dp))
         Button(onClick = onGrantClick) {
             Text("Grant Permissions")
         }
     }
 }
-
