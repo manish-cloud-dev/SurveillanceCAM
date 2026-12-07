@@ -429,30 +429,44 @@ class MotionDetector(
         val isFloat = dataType == DataType.FLOAT32
         val neededBytes = inputWidth * inputHeight * 3 * (if (isFloat) 4 else 1)
 
-for (px in pixels) {
-    val r = (px shr 16) and 0xFF
-    val g = (px shr 8) and 0xFF
-    val b = px and 0xFF
+        val buf = if (inputBuffer?.capacity() == neededBytes) inputBuffer!!
+        else ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder()).also { inputBuffer = it }
+        buf.rewind()
 
-    when (dataType) {
-        DataType.FLOAT32 -> {
-            buf.putFloat((r - 127.5f) / 127.5f)
-            buf.putFloat((g - 127.5f) / 127.5f)
-            buf.putFloat((b - 127.5f) / 127.5f)
+        val pixels = IntArray(inputWidth * inputHeight)
+        scaled.getPixels(pixels, 0, inputWidth, 0, 0, inputWidth, inputHeight)
+        if (scaled !== bitmap) scaled.recycle()
+
+        val q = inputTensor.quantizationParams()
+        val scale = if (q.scale == 0f) 1f else q.scale
+        val zeroPoint = q.zeroPoint
+
+        for (px in pixels) {
+            val r = (px shr 16) and 0xFF
+            val g = (px shr 8) and 0xFF
+            val b = px and 0xFF
+
+            when (dataType) {
+                DataType.FLOAT32 -> {
+                    buf.putFloat((r - 127.5f) / 127.5f)
+                    buf.putFloat((g - 127.5f) / 127.5f)
+                    buf.putFloat((b - 127.5f) / 127.5f)
+                }
+                DataType.INT8 -> {
+                    buf.put((((r - 127.5f) / 127.5f) / scale + zeroPoint).toInt().coerceIn(-128, 127).toByte())
+                    buf.put((((g - 127.5f) / 127.5f) / scale + zeroPoint).toInt().coerceIn(-128, 127).toByte())
+                    buf.put((((b - 127.5f) / 127.5f) / scale + zeroPoint).toInt().coerceIn(-128, 127).toByte())
+                }
+                else -> { // UINT8
+                    buf.put(r.toByte())
+                    buf.put(g.toByte())
+                    buf.put(b.toByte())
+                }
+            }
         }
-        DataType.INT8 -> {
-            buf.put((((r - 127.5f) / 127.5f) / scale + zeroPoint).toInt().coerceIn(-128, 127).toByte())
-            buf.put((((g - 127.5f) / 127.5f) / scale + zeroPoint).toInt().coerceIn(-128, 127).toByte())
-            buf.put((((b - 127.5f) / 127.5f) / scale + zeroPoint).toInt().coerceIn(-128, 127).toByte())
-        }
-        else -> { // UINT8
-            buf.put(r.toByte())
-            buf.put(g.toByte())
-            buf.put(b.toByte())
-        }
+        buf.rewind()
+        return buf
     }
 }
-buf.rewind()
-return buf
-}
+
 }
