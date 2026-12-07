@@ -201,6 +201,14 @@ private fun StatusBannerCard(state: SurveillanceState) {
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(statusTitle, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
+            if (state.detectedLabel.isNotEmpty()) {
+                Text(
+                    text = "Status: ${state.detectedLabel}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             Text(
                 text = if (state.isWifiConnected) {
                     "http://${state.localIpAddress}:${state.port}"
