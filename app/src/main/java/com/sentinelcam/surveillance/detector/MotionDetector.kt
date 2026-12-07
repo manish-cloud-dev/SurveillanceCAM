@@ -38,12 +38,14 @@ class MotionDetector(
     private val cooldownMs: Long = 5_000L
 ) {
     companion object {
+        // 1-indexed COCO IDs (0 = background, 1 = person)
+        private const val PERSON_ID = 1
         private val VEHICLE_IDS = mapOf(
-            1 to "bicycle",
-            2 to "car",
-            3 to "motorcycle",
-            5 to "bus",
-            7 to "truck"
+            2 to "bicycle",
+            3 to "car",
+            4 to "motorcycle",
+            6 to "bus",
+            8 to "truck"
         )
 
         fun getAvailableModels(context: Context): List<String> {
@@ -268,7 +270,7 @@ class MotionDetector(
 
         val candidates = mutableListOf<DetectedTarget>()
         val targetClassIds = buildList {
-            if (wantHumans) add(0)
+            if (wantHumans) add(PERSON_ID)
             if (wantVehicles) addAll(VEHICLE_IDS.keys)
         }
 
@@ -280,7 +282,6 @@ class MotionDetector(
             for (cid in targetClassIds) {
                 if (cid >= numClasses) continue
                 val logit = clsLogits[cBase + cid]
-                // Fast reject before computing exp(): sigmoid(x) >= minConf iff x >= ln(minConf / (1 - minConf))
                 if (logit < -2.0f) continue
                 val prob = 1.0f / (1.0f + exp(-logit))
                 if (prob >= bestScore) {
@@ -297,7 +298,6 @@ class MotionDetector(
             val ah = anchors[bBase + 2]
             val aw = anchors[bBase + 3]
 
-            // Standard EfficientDet / SSD box regression decoding (scales: y=10, x=10, h=5, w=5)
             val ty = boxRegs[bBase] / 10.0f
             val tx = boxRegs[bBase + 1] / 10.0f
             val th = boxRegs[bBase + 2] / 5.0f
@@ -319,9 +319,8 @@ class MotionDetector(
             mapClassToTarget(bestClass, bestScore, rect, wantHumans, wantVehicles)?.let { candidates.add(it) }
         }
 
-        return applyNms(candidates, iouThreshold = 0.45f)
+        return applyNms(candidates, iouThreshold = 0.35f)
     }
-
     private fun mapClassToTarget(
         classId: Int,
         score: Float,
@@ -329,7 +328,7 @@ class MotionDetector(
         wantHumans: Boolean,
         wantVehicles: Boolean
     ): DetectedTarget? = when {
-        wantHumans && classId == 0 -> DetectedTarget("HUMAN", "person", score, rect)
+        wantHumans && classId == PERSON_ID -> DetectedTarget("HUMAN", "person", score, rect)
         wantVehicles && classId in VEHICLE_IDS ->
             DetectedTarget("VEHICLE", VEHICLE_IDS[classId] ?: "vehicle", score, rect)
         else -> null
@@ -362,7 +361,6 @@ class MotionDetector(
         return if (unionArea <= 0f) 0f else interArea / unionArea
     }
 
-    /** Generates standard EfficientDet-Lite FPN anchors (levels 3..7, 3 scales, 3 aspect ratios = 9 anchors/cell) */
     private fun getSsdAnchors(imageSize: Int): FloatArray {
         if (cachedAnchors != null && cachedAnchorDim == imageSize) return cachedAnchors!!
 
@@ -448,16 +446,16 @@ class MotionDetector(
 
             when (dataType) {
                 DataType.FLOAT32 -> {
-                    buf.putFloat((r - 127.5f) / 127.5f)
-                    buf.putFloat((g - 127.5f) / 127.5f)
-                    buf.putFloat((b - 127.5f) / 127.5f)
+                    buf.putFloat((r - 123.675f) / 58.395f)
+                    buf.putFloat((g - 116.28f) / 57.12f)
+                    buf.putFloat((b - 103.53f) / 57.375f)
                 }
                 DataType.INT8 -> {
                     buf.put((((r - 127.5f) / 127.5f) / scale + zeroPoint).toInt().coerceIn(-128, 127).toByte())
                     buf.put((((g - 127.5f) / 127.5f) / scale + zeroPoint).toInt().coerceIn(-128, 127).toByte())
                     buf.put((((b - 127.5f) / 127.5f) / scale + zeroPoint).toInt().coerceIn(-128, 127).toByte())
                 }
-                else -> { // UINT8
+                else -> {
                     buf.put(r.toByte())
                     buf.put(g.toByte())
                     buf.put(b.toByte())
