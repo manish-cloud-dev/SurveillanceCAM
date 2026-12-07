@@ -76,4 +76,9 @@ class SurveillancePrefs(context: Context) {
     var isFrontCamera: Boolean
         get() = prefs.getBoolean("front_cam", false)
         set(value) = prefs.edit().putBoolean("front_cam", value).apply()
+
+    var modelFile: String
+        get() = prefs.getString("model_file", "efficientdet_lite0.tflite") ?: "efficientdet_lite0.tflite"
+        set(value) = prefs.edit().putString("model_file", value).apply()
+
 }
