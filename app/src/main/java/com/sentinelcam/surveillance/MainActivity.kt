@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
         hasCameraPermission = checkCameraPermission()
         if (hasCameraPermission) {
             bindSurveillanceService()
+            requestBatteryOptimizationExemption()
         } else {
             requestRequiredPermissions()
         }
