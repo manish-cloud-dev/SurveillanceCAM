@@ -77,6 +77,7 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
     private val motionDetector = MotionDetector(cooldownMs = 5_000L)
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private lateinit var cameraExecutor: ExecutorService
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
@@ -360,17 +361,28 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
         _sharedState.update { it.copy(isStealthMode = enabled) }
     }
 
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
+private fun acquireWakeLock() {
+    if (wakeLock?.isHeld != true) {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SentinelCam::SurveillanceWakeLock")
             .apply { acquire() }
     }
-
-    private fun releaseWakeLock() {
-        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
-        wakeLock = null
+    if (wifiLock?.isHeld != true) {
+        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+        wifiLock = wm.createWifiLock(
+            android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+            "SentinelCam::WifiStreamLock"
+        ).apply { acquire() }
     }
+}
+
+private fun releaseWakeLock() {
+    runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+    wakeLock = null
+    runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+    wifiLock = null
+}
+
 
     private fun createNotificationChannel() {
         val channel = NotificationChannel(
