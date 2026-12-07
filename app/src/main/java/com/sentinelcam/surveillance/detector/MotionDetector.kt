@@ -6,6 +6,7 @@ import android.graphics.RectF
 import com.sentinelcam.surveillance.data.MotionSensitivity
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.Tensor
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -49,7 +50,10 @@ class MotionDetector(
 
     private val interpreter: Interpreter? by lazy {
         runCatching {
-            val model = loadModelBuffer(MODEL_FILE)
+            val afd = context.assets.openFd(MODEL_FILE)
+            val model: MappedByteBuffer = FileInputStream(afd.fileDescriptor).channel.map(
+                FileChannel.MapMode.READ_ONLY, afd.startOffset, afd.declaredLength
+            )
             val opts = Interpreter.Options().apply { setNumThreads(4) }
             Interpreter(model, opts).also { interp ->
                 val shape = interp.getInputTensor(0).shape()
@@ -61,13 +65,6 @@ class MotionDetector(
         }.onFailure { e ->
             initError = "INIT_ERR:${e.javaClass.simpleName}:${e.message?.take(35)}"
         }.getOrNull()
-    }
-
-    private fun loadModelBuffer(assetName: String): MappedByteBuffer {
-        val afd = context.assets.openFd(assetName)
-        return FileInputStream(afd.fileDescriptor).channel.map(
-            FileChannel.MapMode.READ_ONLY, afd.startOffset, afd.declaredLength
-        )
     }
 
     fun reset() { lastTriggerTime = 0L }
@@ -93,33 +90,25 @@ class MotionDetector(
             true, false, initError ?: "MODEL_NULL", frameWidth = frameW, frameHeight = frameH
         )
 
-        val isFloatInput = interp.getInputTensor(0).dataType() == DataType.FLOAT32
-        val buf = fillInputBuffer(rotatedBitmap, isFloatInput)
-
+        val buf = fillInputBuffer(rotatedBitmap, interp.getInputTensor(0).dataType() == DataType.FLOAT32)
         val outCount = interp.outputTensorCount
         val outputs = HashMap<Int, Any>(outCount)
         var boxIdx = -1
         val oneDIndices = mutableListOf<Int>()
 
         for (i in 0 until outCount) {
-            val shape = interp.getOutputTensor(i).shape()
-            when {
-                shape.size == 3 && shape[2] == 4 -> {
-                    boxIdx = i
-                    outputs[i] = Array(1) { Array(shape[1]) { FloatArray(4) } }
-                }
-                shape.size == 2 -> {
-                    oneDIndices.add(i)
-                    outputs[i] = Array(1) { FloatArray(shape[1]) }
-                }
-                else -> outputs[i] = FloatArray(1)
-            }
+            val t = interp.getOutputTensor(i)
+            val shape = t.shape()
+            if (shape.size == 3 && shape[2] == 4) boxIdx = i
+            else if (shape.size == 2) oneDIndices.add(i)
+
+            outputs[i] = ByteBuffer.allocateDirect(t.numBytes()).order(ByteOrder.nativeOrder())
         }
 
         val runErr = runCatching { interp.runForMultipleInputsOutputs(arrayOf(buf), outputs) }.exceptionOrNull()
         if (runErr != null) {
             return MotionResult(
-                true, false, "RUN_ERR:${runErr.javaClass.simpleName}:${runErr.message?.take(40)}",
+                true, false, "RUN_ERR:${runErr.javaClass.simpleName}:${runErr.message?.take(45)}",
                 frameWidth = frameW, frameHeight = frameH
             )
         }
@@ -128,14 +117,10 @@ class MotionDetector(
             return MotionResult(true, false, "SHAPE_ERR:out=$outCount", frameWidth = frameW, frameHeight = frameH)
         }
 
-        @Suppress("UNCHECKED_CAST")
-        val boxes = (outputs[boxIdx] as Array<Array<FloatArray>>)[0]
-        @Suppress("UNCHECKED_CAST")
-        val arrA = (outputs[oneDIndices[0]] as Array<FloatArray>)[0]
-        @Suppress("UNCHECKED_CAST")
-        val arrB = (outputs[oneDIndices[1]] as Array<FloatArray>)[0]
+        val boxes = readTensorFloats(interp.getOutputTensor(boxIdx), outputs[boxIdx] as ByteBuffer)
+        val arrA = readTensorFloats(interp.getOutputTensor(oneDIndices[0]), outputs[oneDIndices[0]] as ByteBuffer)
+        val arrB = readTensorFloats(interp.getOutputTensor(oneDIndices[1]), outputs[oneDIndices[1]] as ByteBuffer)
 
-        // Auto-detect which 1D tensor holds classes (>1.0 values) vs scores (0.0..1.0)
         val aIsClass = arrA.any { it > 1.0f }
         val classes = if (aIsClass) arrA else arrB
         val scores = if (aIsClass) arrB else arrA
@@ -148,12 +133,14 @@ class MotionDetector(
             if (score < minConf || score > 1.0f) continue
 
             val classId = classes[i].toInt()
-            val rawBox = boxes[i]
+            val bOffset = i * 4
+            if (bOffset + 3 >= boxes.size) break
+
             val rect = RectF(
-                (rawBox[1] * frameW).coerceIn(0f, frameW.toFloat()),
-                (rawBox[0] * frameH).coerceIn(0f, frameH.toFloat()),
-                (rawBox[3] * frameW).coerceIn(0f, frameW.toFloat()),
-                (rawBox[2] * frameH).coerceIn(0f, frameH.toFloat())
+                (boxes[bOffset + 1] * frameW).coerceIn(0f, frameW.toFloat()),
+                (boxes[bOffset] * frameH).coerceIn(0f, frameH.toFloat()),
+                (boxes[bOffset + 3] * frameW).coerceIn(0f, frameW.toFloat()),
+                (boxes[bOffset + 2] * frameH).coerceIn(0f, frameH.toFloat())
             )
             if (rect.width() <= 4f || rect.height() <= 4f) continue
 
@@ -174,6 +161,32 @@ class MotionDetector(
         if (canSave) lastTriggerTime = nowMs
 
         return MotionResult(true, canSave, primary, matchedTargets, frameW, frameH)
+    }
+
+    private fun readTensorFloats(tensor: Tensor, buffer: ByteBuffer): FloatArray {
+        buffer.rewind()
+        val count = tensor.numElements()
+        val result = FloatArray(count)
+        val q = tensor.quantizationParams()
+        val scale = if (q.scale == 0f) 1f else q.scale
+        val zeroPoint = q.zeroPoint
+
+        when (tensor.dataType()) {
+            DataType.FLOAT32 -> {
+                for (i in 0 until count) result[i] = buffer.float
+            }
+            DataType.UINT8 -> {
+                for (i in 0 until count) result[i] = ((buffer.get().toInt() and 0xFF) - zeroPoint) * scale
+            }
+            DataType.INT8 -> {
+                for (i in 0 until count) result[i] = (buffer.get().toInt() - zeroPoint) * scale
+            }
+            DataType.INT32 -> {
+                for (i in 0 until count) result[i] = buffer.int.toFloat()
+            }
+            else -> {}
+        }
+        return result
     }
 
     private fun fillInputBuffer(bitmap: Bitmap, isFloat: Boolean): ByteBuffer {
