@@ -122,7 +122,7 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
         motionDetector.detectHumans = prefs.detectHumans
         motionDetector.detectVehicles = prefs.detectVehicles
         motionDetector.sensitivity = prefs.sensitivity
-        motionDetector.selectedModel = config.modelFile
+        motionDetector.selectedModel = prefs.modelFile
 
 
         _sharedState.update {
