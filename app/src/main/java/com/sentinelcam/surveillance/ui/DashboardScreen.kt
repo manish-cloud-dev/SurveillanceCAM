@@ -286,7 +286,7 @@ private fun PreviewCard(
                             shape = RoundedCornerShape(10.dp)
                         )
                 ) {
-                    AndroidView(
+                                        AndroidView(
                         factory = { ctx ->
                             PreviewView(ctx).apply {
                                 scaleType = PreviewView.ScaleType.FIT_CENTER
@@ -295,9 +295,35 @@ private fun PreviewCard(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                        if (state.analysisWidth > 0 && state.analysisHeight > 0 && state.detectedTargets.isNotEmpty()) {
+                            val scale = minOf(
+                                size.width / state.analysisWidth.toFloat(),
+                                size.height / state.analysisHeight.toFloat()
+                            )
+                            val offsetX = (size.width - state.analysisWidth * scale) / 2f
+                            val offsetY = (size.height - state.analysisHeight * scale) / 2f
+
+                            for (target in state.detectedTargets) {
+                                val boxColor = if (target.category == "HUMAN") Color(0xFFFF3B30) else Color(0xFF00E5FF)
+                                val left = offsetX + target.boundingBox.left * scale
+                                val top = offsetY + target.boundingBox.top * scale
+                                val right = offsetX + target.boundingBox.right * scale
+                                val bottom = offsetY + target.boundingBox.bottom * scale
+
+                                drawRect(
+                                    color = boxColor,
+                                    topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                                    size = androidx.compose.ui.geometry.Size(right - left, bottom - top),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 6f)
+                                )
+                            }
+                        }
+                    }
                     DisposableEffect(Unit) {
                         onDispose { onSurfaceProviderReady(null) }
                     }
+
                 }
             } else {
                 Text(
