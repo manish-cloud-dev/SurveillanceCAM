@@ -68,6 +68,8 @@ dependencies {
     implementation(libs.androidx.camera.view)
 
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.mlkit.object.detection)
+    
+    implementation(libs.google.mlkit.objectdetection)
+
 }
 
