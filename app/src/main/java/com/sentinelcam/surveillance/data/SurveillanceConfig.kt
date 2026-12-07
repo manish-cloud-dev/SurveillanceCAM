@@ -3,15 +3,14 @@ package com.sentinelcam.surveillance.data
 import android.content.Context
 import android.content.SharedPreferences
 
-enum class MotionSensitivity(val label: String, val threshold: Float) {
-    OFF("Off", 1.0f),
-    LOW("Low", 0.08f),
-    MEDIUM("Medium", 0.04f),
-    HIGH("High", 0.015f);
+enum class MotionSensitivity(val label: String, val confidenceThreshold: Float) {
+    LOW("Low", 0.65f),
+    MEDIUM("Medium", 0.50f),
+    HIGH("High", 0.35f);
 
     companion object {
         fun fromOrdinal(ordinal: Int): MotionSensitivity =
-            entries.getOrElse(ordinal) { OFF }
+            entries.getOrElse(ordinal) { MEDIUM }
     }
 }
 
@@ -24,8 +23,11 @@ data class SurveillanceState(
     val isFrontCamera: Boolean = false,
     val isTorchOn: Boolean = false,
     val jpegQuality: Int = 75,
-    val sensitivity: MotionSensitivity = MotionSensitivity.OFF,
+    val detectHumans: Boolean = false,
+    val detectVehicles: Boolean = false,
+    val sensitivity: MotionSensitivity = MotionSensitivity.MEDIUM,
     val motionDetected: Boolean = false,
+    val detectedLabel: String = "",
     val lastMotionTimestamp: Long = 0L,
     val snapshotsTaken: Int = 0,
     val batteryPercent: Int = 100,
@@ -54,8 +56,16 @@ class SurveillancePrefs(context: Context) {
         get() = prefs.getInt("jpeg_quality", 75).coerceIn(20, 95)
         set(value) = prefs.edit().putInt("jpeg_quality", value.coerceIn(20, 95)).apply()
 
+    var detectHumans: Boolean
+        get() = prefs.getBoolean("detect_humans", false)
+        set(value) = prefs.edit().putBoolean("detect_humans", value).apply()
+
+    var detectVehicles: Boolean
+        get() = prefs.getBoolean("detect_vehicles", false)
+        set(value) = prefs.edit().putBoolean("detect_vehicles", value).apply()
+
     var sensitivity: MotionSensitivity
-        get() = MotionSensitivity.fromOrdinal(prefs.getInt("motion_sens", MotionSensitivity.OFF.ordinal))
+        get() = MotionSensitivity.fromOrdinal(prefs.getInt("motion_sens", MotionSensitivity.MEDIUM.ordinal))
         set(value) = prefs.edit().putInt("motion_sens", value.ordinal).apply()
 
     var isFrontCamera: Boolean
