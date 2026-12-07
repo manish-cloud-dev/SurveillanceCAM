@@ -70,7 +70,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     
     implementation(libs.google.ai.litert)
-    implementation(libs.google.ai.litert.support)
+    
 
 
 
