@@ -178,6 +178,34 @@ fun DashboardScreen(
     }
 }
 @Composable
+fun ModelSelectorSection(
+    availableModels: List<String>,
+    selectedModel: String,
+    onModelSelected: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Detection Model",
+            style = MaterialTheme.typography.titleSmall
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            availableModels.forEach { fileName ->
+                // Clean display name: "efficientdet_lite2_int8.tflite" -> "efficientdet lite2 int8"
+                val label = fileName.removeSuffix(".tflite").replace("_", " ")
+                FilterChip(
+                    selected = fileName == selectedModel,
+                    onClick = { onModelSelected(fileName) },
+                    label = { Text(label) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun StatusBannerCard(state: SurveillanceState) {
     val dotColor = when {
         state.isStreamingActive -> Color(0xFF3FB950)
