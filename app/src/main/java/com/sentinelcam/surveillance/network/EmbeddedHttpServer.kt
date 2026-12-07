@@ -27,6 +27,8 @@ interface ServerCommandHandler {
     fun onTakeSnapshot(): Boolean
     fun onSetQuality(quality: Int)
     fun onSetSensitivity(sensitivity: MotionSensitivity)
+    fun onSetDetectHumans(enabled: Boolean)
+    fun onSetDetectVehicles(enabled: Boolean)
 }
 
 class EmbeddedHttpServer(
@@ -36,7 +38,6 @@ class EmbeddedHttpServer(
     private var serverSocket: ServerSocket? = null
     private var scope: CoroutineScope? = null
     private var acceptJob: Job? = null
-    private var lastActiveSensitivity: MotionSensitivity = MotionSensitivity.MEDIUM
 
     @Volatile
     var isRunning: Boolean = false
@@ -122,21 +123,15 @@ class EmbeddedHttpServer(
                 }
                 "/api/sensitivity" -> {
                     val v = parseQueryParam(query, "v")?.toIntOrNull()
-                    if (v != null) {
-                        val sens = MotionSensitivity.fromOrdinal(v)
-                        if (sens != MotionSensitivity.OFF) lastActiveSensitivity = sens
-                        handler.onSetSensitivity(sens)
-                    }
+                    if (v != null) handler.onSetSensitivity(MotionSensitivity.fromOrdinal(v))
                     sendJson(out, """{"ok":true}""")
                 }
-                "/api/motion/toggle" -> {
-                    val current = handler.getCurrentState().sensitivity
-                    if (current != MotionSensitivity.OFF) {
-                        lastActiveSensitivity = current
-                        handler.onSetSensitivity(MotionSensitivity.OFF)
-                    } else {
-                        handler.onSetSensitivity(lastActiveSensitivity)
-                    }
+                "/api/humans/toggle" -> {
+                    handler.onSetDetectHumans(!handler.getCurrentState().detectHumans)
+                    sendJson(out, """{"ok":true}""")
+                }
+                "/api/vehicles/toggle" -> {
+                    handler.onSetDetectVehicles(!handler.getCurrentState().detectVehicles)
                     sendJson(out, """{"ok":true}""")
                 }
                 else -> sendNotFound(out)
@@ -270,12 +265,12 @@ class EmbeddedHttpServer(
     private fun buildStatusJson(): String {
         val s = handler.getCurrentState()
         val tempStr = String.format(Locale.US, "%.1f", s.temperatureCelsius)
-        return """{"motion":${s.motionDetected},"battery":${s.batteryPercent},"temp":$tempStr,"fps":${s.targetFps},"quality":${s.jpegQuality},"sens":${s.sensitivity.ordinal},"torch":${s.isTorchOn},"front":${s.isFrontCamera},"snapshots":${s.snapshotsTaken}}"""
+        return """{"motion":${s.motionDetected},"label":"${s.detectedLabel}","humans":${s.detectHumans},"vehicles":${s.detectVehicles},"battery":${s.batteryPercent},"temp":$tempStr,"fps":${s.targetFps},"quality":${s.jpegQuality},"sens":${s.sensitivity.ordinal},"snapshots":${s.snapshotsTaken}}"""
     }
 
     private fun buildDashboardHtml(): String {
         val s = handler.getCurrentState()
-        val isMotionOn = s.sensitivity != MotionSensitivity.OFF
+        val anyAiOn = s.detectHumans || s.detectVehicles
         return """
 <!DOCTYPE html>
 <html lang="en">
@@ -288,12 +283,12 @@ body{margin:0;background:#0A0E14;color:#E6EDF3;font-family:system-ui,sans-serif;
 .card{background:#161B22;border:1px solid #30363D;border-radius:12px;padding:14px;margin-bottom:12px}
 .hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
 .badge{padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;background:#1F6FEB}
-.alert{background:#DA3633}
-.off{background:#484F58}
+.alert{background:#DA3633}.off{background:#484F58}
 img{width:100%;border-radius:8px;background:#000;display:block;min-height:220px;object-fit:contain}
-.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}
-button{background:#21262D;color:#E6EDF3;border:1px solid #30363D;border-radius:8px;padding:12px;font-weight:600;cursor:pointer}
-button:active{background:#30363D}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px}
+button{background:#21262D;color:#E6EDF3;border:1px solid #30363D;border-radius:8px;padding:11px;font-weight:600;cursor:pointer}
+.on{border-color:#00E5FF;color:#00E5FF}
 .row{display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:12px}
 input[type=range]{flex:1;accent-color:#00E5FF}
 select{background:#21262D;color:#E6EDF3;border:1px solid #30363D;padding:8px;border-radius:8px}
@@ -303,8 +298,8 @@ select{background:#21262D;color:#E6EDF3;border:1px solid #30363D;padding:8px;bor
 <div class="wrap">
   <div class="card">
     <div class="hdr">
-      <strong>SENTINEL CAM // LIVE</strong>
-      <span id="mot" class="badge ${if (!isMotionOn) "off" else ""}">${if (!isMotionOn) "MOTION OFF" else "CLEAR"}</span>
+      <strong>SENTINEL CAM // AI VISION</strong>
+      <span id="mot" class="badge ${if (!anyAiOn) "off" else ""}">${if (!anyAiOn) "AI OFF" else "SCANNING"}</span>
     </div>
     <img src="/stream" alt="Live Stream" />
     <div class="row" style="font-size:13px;color:#8B949E">
@@ -316,19 +311,21 @@ select{background:#21262D;color:#E6EDF3;border:1px solid #30363D;padding:8px;bor
   <div class="card">
     <div class="grid">
       <button onclick="api('/api/flip')">Flip Cam</button>
-      <button onclick="api('/api/torch')">Toggle Torch</button>
+      <button onclick="api('/api/torch')">Torch</button>
       <button onclick="api('/api/snapshot')">Snapshot</button>
-      <button id="mbtn" onclick="api('/api/motion/toggle')">${if (isMotionOn) "Motion: ON" else "Motion: OFF"}</button>
+    </div>
+    <div class="grid2">
+      <button id="hbtn" class="${if (s.detectHumans) "on" else ""}" onclick="api('/api/humans/toggle')">Humans: ${if (s.detectHumans) "ON" else "OFF"}</button>
+      <button id="vbtn" class="${if (s.detectVehicles) "on" else ""}" onclick="api('/api/vehicles/toggle')">Vehicles: ${if (s.detectVehicles) "ON" else "OFF"}</button>
     </div>
     <div class="row">
       <label>Quality (<span id="qv">${s.jpegQuality}</span>%)</label>
       <input type="range" min="20" max="95" value="${s.jpegQuality}" oninput="document.getElementById('qv').innerText=this.value" onchange="api('/api/quality?v='+this.value)">
     </div>
     <div class="row">
-      <label>Motion Sensitivity</label>
+      <label>AI Confidence</label>
       <select id="sens" onchange="api('/api/sensitivity?v='+this.value)">
-        <option value="0">Off</option><option value="1">Low</option>
-        <option value="2">Medium</option><option value="3">High</option>
+        <option value="0">Low (65%)</option><option value="1">Medium (50%)</option><option value="2">High (35%)</option>
       </select>
     </div>
   </div>
@@ -338,10 +335,11 @@ document.getElementById('sens').value='${s.sensitivity.ordinal}';
 function api(u){fetch(u).then(()=>poll());}
 function poll(){fetch('/api/status').then(r=>r.json()).then(d=>{
   const m=document.getElementById('mot');
-  const isOn=d.sens>0;
-  m.innerText=!isOn?'MOTION OFF':(d.motion?'MOTION DETECTED':'CLEAR');
-  m.className=!isOn?'badge off':(d.motion?'badge alert':'badge');
-  document.getElementById('mbtn').innerText=isOn?'Motion: ON':'Motion: OFF';
+  const aiOn=d.humans||d.vehicles;
+  m.innerText=!aiOn?'AI OFF':(d.motion?(d.label+' DETECTED'):'SCANNING');
+  m.className=!aiOn?'badge off':(d.motion?'badge alert':'badge');
+  const hb=document.getElementById('hbtn');hb.innerText='Humans: '+(d.humans?'ON':'OFF');hb.className=d.humans?'on':'';
+  const vb=document.getElementById('vbtn');vb.innerText='Vehicles: '+(d.vehicles?'ON':'OFF');vb.className=d.vehicles?'on':'';
   document.getElementById('sens').value=d.sens;
   document.getElementById('bat').innerText='Battery: '+d.battery+'%';
   document.getElementById('tmp').innerText='Temp: '+d.temp+'°C';

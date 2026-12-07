@@ -23,8 +23,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
@@ -82,6 +84,8 @@ fun DashboardScreen(
     onToggleStealth: (Boolean) -> Unit,
     onQualityChange: (Int) -> Unit,
     onSensitivityChange: (MotionSensitivity) -> Unit,
+    onToggleHumans: (Boolean) -> Unit,
+    onToggleVehicles: (Boolean) -> Unit,
     onSaveCredentials: (String, String) -> Unit,
     onSurfaceProviderReady: (Preview.SurfaceProvider?) -> Unit
 ) {
@@ -158,7 +162,9 @@ fun DashboardScreen(
             DetectionAndQualityCard(
                 state = state,
                 onQualityChange = onQualityChange,
-                onSensitivityChange = onSensitivityChange
+                onSensitivityChange = onSensitivityChange,
+                onToggleHumans = onToggleHumans,
+                onToggleVehicles = onToggleVehicles
             )
 
             CredentialsCard(
@@ -280,7 +286,7 @@ private fun PreviewCard(
                             shape = RoundedCornerShape(10.dp)
                         )
                 ) {
-                    AndroidView(
+                                        AndroidView(
                         factory = { ctx ->
                             PreviewView(ctx).apply {
                                 scaleType = PreviewView.ScaleType.FIT_CENTER
@@ -289,9 +295,35 @@ private fun PreviewCard(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                        if (state.analysisWidth > 0 && state.analysisHeight > 0 && state.detectedTargets.isNotEmpty()) {
+                            val scale = minOf(
+                                size.width / state.analysisWidth.toFloat(),
+                                size.height / state.analysisHeight.toFloat()
+                            )
+                            val offsetX = (size.width - state.analysisWidth * scale) / 2f
+                            val offsetY = (size.height - state.analysisHeight * scale) / 2f
+
+                            for (target in state.detectedTargets) {
+                                val boxColor = if (target.category == "HUMAN") Color(0xFFFF3B30) else Color(0xFF00E5FF)
+                                val left = offsetX + target.boundingBox.left * scale
+                                val top = offsetY + target.boundingBox.top * scale
+                                val right = offsetX + target.boundingBox.right * scale
+                                val bottom = offsetY + target.boundingBox.bottom * scale
+
+                                drawRect(
+                                    color = boxColor,
+                                    topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                                    size = androidx.compose.ui.geometry.Size(right - left, bottom - top),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 6f)
+                                )
+                            }
+                        }
+                    }
                     DisposableEffect(Unit) {
                         onDispose { onSurfaceProviderReady(null) }
                     }
+
                 }
             } else {
                 Text(
@@ -353,18 +385,11 @@ private fun ServiceControlCard(
 private fun DetectionAndQualityCard(
     state: SurveillanceState,
     onQualityChange: (Int) -> Unit,
-    onSensitivityChange: (MotionSensitivity) -> Unit
+    onSensitivityChange: (MotionSensitivity) -> Unit,
+    onToggleHumans: (Boolean) -> Unit,
+    onToggleVehicles: (Boolean) -> Unit
 ) {
-    var lastActiveSensitivity by remember {
-        mutableStateOf(
-            if (state.sensitivity != MotionSensitivity.OFF) state.sensitivity else MotionSensitivity.MEDIUM
-        )
-    }
-    if (state.sensitivity != MotionSensitivity.OFF) {
-        lastActiveSensitivity = state.sensitivity
-    }
-
-    val isMotionEnabled = state.sensitivity != MotionSensitivity.OFF
+    val isAnyAiEnabled = state.detectHumans || state.detectVehicles
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -372,35 +397,48 @@ private fun DetectionAndQualityCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("AI Object Motion Detection", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Motion Detection", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Switch(
-                    checked = isMotionEnabled,
-                    onCheckedChange = { enabled ->
-                        onSensitivityChange(if (enabled) lastActiveSensitivity else MotionSensitivity.OFF)
-                    }
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Person, contentDescription = null, tint = Color(0xFFFF3B30), modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Detect Humans", fontSize = 13.sp)
+                }
+                Switch(checked = state.detectHumans, onCheckedChange = onToggleHumans)
             }
 
-            if (isMotionEnabled) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Detect Vehicles", fontSize = 13.sp)
+                }
+                Switch(checked = state.detectVehicles, onCheckedChange = onToggleVehicles)
+            }
+
+            if (isAnyAiEnabled) {
+                Text("AI Confidence Sensitivity", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MotionSensitivity.entries
-                        .filter { it != MotionSensitivity.OFF }
-                        .forEach { level ->
-                            FilterChip(
-                                selected = state.sensitivity == level,
-                                onClick = { onSensitivityChange(level) },
-                                label = { Text(level.label, fontSize = 12.sp) }
-                            )
-                        }
+                    MotionSensitivity.entries.forEach { level ->
+                        FilterChip(
+                            selected = state.sensitivity == level,
+                            onClick = { onSensitivityChange(level) },
+                            label = { Text(level.label, fontSize = 12.sp) }
+                        )
+                    }
                 }
             } else {
                 Text(
-                    text = "Motion auto-snapshots paused (saved to Pictures/SurveillanceCam/YYYY-MM-DD/HH)",
+                    text = "AI tracking OFF (saves to Download/SurveillanceCam/YYYY-MM-DD/HH)",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

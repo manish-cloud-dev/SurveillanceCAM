@@ -12,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -37,7 +38,6 @@ import com.sentinelcam.surveillance.network.ServerCommandHandler
 import com.sentinelcam.surveillance.util.MediaStoreHelper
 import com.sentinelcam.surveillance.util.SystemGuard
 import com.sentinelcam.surveillance.util.WifiLockManager
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,10 +74,10 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
     private lateinit var wifiManager: WifiLockManager
     private lateinit var systemGuard: SystemGuard
     private lateinit var httpServer: EmbeddedHttpServer
-    private val motionDetector = MotionDetector(cooldownMs = 5_000L)
+    private lateinit var motionDetector: MotionDetector
 
     private var wakeLock: PowerManager.WakeLock? = null
-    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private lateinit var cameraExecutor: ExecutorService
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
@@ -93,20 +93,43 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
         setShadowLayer(4f, 2f, 2f, Color.BLACK)
     }
 
+    private val boxPaint = Paint().apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        isAntiAlias = true
+    }
+
+    private val labelBgPaint = Paint().apply {
+        style = Paint.Style.FILL
+    }
+
+    private val labelTextPaint = Paint().apply {
+        color = Color.WHITE
+        textSize = 22f
+        isAntiAlias = true
+        isFakeBoldText = true
+    }
+
     override fun onCreate() {
         super.onCreate()
         prefs = SurveillancePrefs(this)
         wifiManager = WifiLockManager(this)
         systemGuard = SystemGuard(this)
         cameraExecutor = Executors.newSingleThreadExecutor()
+        motionDetector = MotionDetector(this, cooldownMs = 5_000L)
         httpServer = EmbeddedHttpServer(port = 8080, handler = this)
 
+        motionDetector.detectHumans = prefs.detectHumans
+        motionDetector.detectVehicles = prefs.detectVehicles
         motionDetector.sensitivity = prefs.sensitivity
+
         _sharedState.update {
             it.copy(
                 username = prefs.username,
                 password = prefs.password,
                 jpegQuality = prefs.jpegQuality,
+                detectHumans = prefs.detectHumans,
+                detectVehicles = prefs.detectVehicles,
                 sensitivity = prefs.sensitivity,
                 isFrontCamera = prefs.isFrontCamera
             )
@@ -172,7 +195,8 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
                 isServiceRunning = false,
                 isStreamingActive = false,
                 isTorchOn = false,
-                motionDetected = false
+                motionDetected = false,
+                detectedLabel = ""
             )
         }
     }
@@ -268,15 +292,29 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
             val yBuffer = image.planes[0].buffer
             val yBytes = ByteArray(yBuffer.remaining())
             yBuffer.get(yBytes)
-            val motion = motionDetector.analyzeFrame(yBytes, image.width, image.height, now)
 
             val bitmap = image.toBitmap()
             val rotated = rotateBitmap(bitmap, image.imageInfo.rotationDegrees)
             if (rotated !== bitmap) bitmap.recycle()
 
+            val motion = motionDetector.analyzeFrame(yBytes, image.width, image.height, rotated, now)
+
             val canvas = Canvas(rotated)
+            for (target in motion.targets) {
+                val color = if (target.category == "HUMAN") Color.parseColor("#FF3B30") else Color.parseColor("#00E5FF")
+                boxPaint.color = color
+                labelBgPaint.color = color
+                val rect = target.boundingBox
+                canvas.drawRect(rect, boxPaint)
+                val tag = "${target.category} (${target.rawLabel} ${(target.score * 100).toInt()}%)"
+                val textW = labelTextPaint.measureText(tag)
+                val topY = (rect.top - 28f).coerceAtLeast(0f)
+                canvas.drawRect(rect.left, topY, rect.left + textW + 14f, topY + 28f, labelBgPaint)
+                canvas.drawText(tag, rect.left + 7f, topY + 21f, labelTextPaint)
+            }
+
             val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(now))
-            val label = if (motion.isMotion) "$stamp [MOTION]" else stamp
+            val label = if (motion.isMotion) "$stamp [${motion.primaryCategory}]" else stamp
             canvas.drawText(label, 20f, rotated.height - 24f, timestampPaint)
 
             val baos = ByteArrayOutputStream()
@@ -287,17 +325,22 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
 
             var snapCount = _sharedState.value.snapshotsTaken
             if (motion.shouldSaveSnapshot) {
-                if (MediaStoreHelper.saveJpegSnapshot(this, jpegBytes, "MOTION")) {
+                if (MediaStoreHelper.saveJpegSnapshot(this, jpegBytes, motion.primaryCategory)) {
                     snapCount++
                 }
             }
-            _sharedState.update {
+                        _sharedState.update {
                 it.copy(
                     motionDetected = motion.isMotion,
+                    detectedLabel = motion.primaryCategory,
+                    detectedTargets = motion.targets,
+                    analysisWidth = motion.frameWidth,
+                    analysisHeight = motion.frameHeight,
                     lastMotionTimestamp = if (motion.isMotion) now else it.lastMotionTimestamp,
                     snapshotsTaken = snapCount
                 )
             }
+
         } finally {
             image.close()
         }
@@ -347,6 +390,18 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
         _sharedState.update { it.copy(sensitivity = sensitivity) }
     }
 
+    override fun onSetDetectHumans(enabled: Boolean) {
+        prefs.detectHumans = enabled
+        motionDetector.detectHumans = enabled
+        _sharedState.update { it.copy(detectHumans = enabled) }
+    }
+
+    override fun onSetDetectVehicles(enabled: Boolean) {
+        prefs.detectVehicles = enabled
+        motionDetector.detectVehicles = enabled
+        _sharedState.update { it.copy(detectVehicles = enabled) }
+    }
+
     fun updateCredentials(user: String, pass: String) {
         prefs.username = user
         prefs.password = pass
@@ -361,28 +416,25 @@ class CameraSurveillanceService : LifecycleService(), ServerCommandHandler {
         _sharedState.update { it.copy(isStealthMode = enabled) }
     }
 
-private fun acquireWakeLock() {
-    if (wakeLock?.isHeld != true) {
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SentinelCam::SurveillanceWakeLock")
-            .apply { acquire() }
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld != true) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SentinelCam::SurveillanceWakeLock")
+                .apply { acquire() }
+        }
+        if (wifiLock?.isHeld != true) {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "SentinelCam::WifiStreamLock")
+                .apply { acquire() }
+        }
     }
-    if (wifiLock?.isHeld != true) {
-        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
-        wifiLock = wm.createWifiLock(
-            android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
-            "SentinelCam::WifiStreamLock"
-        ).apply { acquire() }
+
+    private fun releaseWakeLock() {
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        wakeLock = null
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+        wifiLock = null
     }
-}
-
-private fun releaseWakeLock() {
-    runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
-    wakeLock = null
-    runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
-    wifiLock = null
-}
-
 
     private fun createNotificationChannel() {
         val channel = NotificationChannel(
@@ -390,29 +442,30 @@ private fun releaseWakeLock() {
             "SentinelCam 24/7 Service",
             NotificationManager.IMPORTANCE_LOW
         )
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-    }
+    getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+}
 
-    private fun buildNotification(text: String): Notification {
-        val openIntent = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-        )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("SentinelCam Active")
-            .setContentText(text)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentIntent(openIntent)
-            .setOngoing(true)
-            .build()
-    }
+private fun buildNotification(text: String): Notification {
+    val openIntent = PendingIntent.getActivity(
+        this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+    )
+    return NotificationCompat.Builder(this, CHANNEL_ID)
+        .setContentTitle("SentinelCam Active")
+        .setContentText(text)
+        .setSmallIcon(R.drawable.ic_launcher_foreground)
+        .setContentIntent(openIntent)
+        .setOngoing(true)
+        .build()
+}
 
-    private fun updateNotification(text: String) {
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text))
-    }
+private fun updateNotification(text: String) {
+    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text))
+}
 
-    override fun onDestroy() {
-        stopSurveillance()
-        cameraExecutor.shutdown()
-        super.onDestroy()
-    }
+override fun onDestroy() {
+    stopSurveillance()
+    motionDetector.close()
+    cameraExecutor.shutdown()
+    super.onDestroy()
+}
 }
