@@ -36,6 +36,7 @@ class EmbeddedHttpServer(
     private var serverSocket: ServerSocket? = null
     private var scope: CoroutineScope? = null
     private var acceptJob: Job? = null
+    private var lastActiveSensitivity: MotionSensitivity = MotionSensitivity.MEDIUM
 
     @Volatile
     var isRunning: Boolean = false
@@ -121,7 +122,21 @@ class EmbeddedHttpServer(
                 }
                 "/api/sensitivity" -> {
                     val v = parseQueryParam(query, "v")?.toIntOrNull()
-                    if (v != null) handler.onSetSensitivity(MotionSensitivity.fromOrdinal(v))
+                    if (v != null) {
+                        val sens = MotionSensitivity.fromOrdinal(v)
+                        if (sens != MotionSensitivity.OFF) lastActiveSensitivity = sens
+                        handler.onSetSensitivity(sens)
+                    }
+                    sendJson(out, """{"ok":true}""")
+                }
+                "/api/motion/toggle" -> {
+                    val current = handler.getCurrentState().sensitivity
+                    if (current != MotionSensitivity.OFF) {
+                        lastActiveSensitivity = current
+                        handler.onSetSensitivity(MotionSensitivity.OFF)
+                    } else {
+                        handler.onSetSensitivity(lastActiveSensitivity)
+                    }
                     sendJson(out, """{"ok":true}""")
                 }
                 else -> sendNotFound(out)
@@ -260,6 +275,7 @@ class EmbeddedHttpServer(
 
     private fun buildDashboardHtml(): String {
         val s = handler.getCurrentState()
+        val isMotionOn = s.sensitivity != MotionSensitivity.OFF
         return """
 <!DOCTYPE html>
 <html lang="en">
@@ -273,8 +289,9 @@ body{margin:0;background:#0A0E14;color:#E6EDF3;font-family:system-ui,sans-serif;
 .hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
 .badge{padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;background:#1F6FEB}
 .alert{background:#DA3633}
+.off{background:#484F58}
 img{width:100%;border-radius:8px;background:#000;display:block;min-height:220px;object-fit:contain}
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}
 button{background:#21262D;color:#E6EDF3;border:1px solid #30363D;border-radius:8px;padding:12px;font-weight:600;cursor:pointer}
 button:active{background:#30363D}
 .row{display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:12px}
@@ -287,7 +304,7 @@ select{background:#21262D;color:#E6EDF3;border:1px solid #30363D;padding:8px;bor
   <div class="card">
     <div class="hdr">
       <strong>SENTINEL CAM // LIVE</strong>
-      <span id="mot" class="badge">CLEAR</span>
+      <span id="mot" class="badge ${if (!isMotionOn) "off" else ""}">${if (!isMotionOn) "MOTION OFF" else "CLEAR"}</span>
     </div>
     <img src="/stream" alt="Live Stream" />
     <div class="row" style="font-size:13px;color:#8B949E">
@@ -301,6 +318,7 @@ select{background:#21262D;color:#E6EDF3;border:1px solid #30363D;padding:8px;bor
       <button onclick="api('/api/flip')">Flip Cam</button>
       <button onclick="api('/api/torch')">Toggle Torch</button>
       <button onclick="api('/api/snapshot')">Snapshot</button>
+      <button id="mbtn" onclick="api('/api/motion/toggle')">${if (isMotionOn) "Motion: ON" else "Motion: OFF"}</button>
     </div>
     <div class="row">
       <label>Quality (<span id="qv">${s.jpegQuality}</span>%)</label>
@@ -320,8 +338,11 @@ document.getElementById('sens').value='${s.sensitivity.ordinal}';
 function api(u){fetch(u).then(()=>poll());}
 function poll(){fetch('/api/status').then(r=>r.json()).then(d=>{
   const m=document.getElementById('mot');
-  m.innerText=d.motion?'MOTION DETECTED':'CLEAR';
-  m.className=d.motion?'badge alert':'badge';
+  const isOn=d.sens>0;
+  m.innerText=!isOn?'MOTION OFF':(d.motion?'MOTION DETECTED':'CLEAR');
+  m.className=!isOn?'badge off':(d.motion?'badge alert':'badge');
+  document.getElementById('mbtn').innerText=isOn?'Motion: ON':'Motion: OFF';
+  document.getElementById('sens').value=d.sens;
   document.getElementById('bat').innerText='Battery: '+d.battery+'%';
   document.getElementById('tmp').innerText='Temp: '+d.temp+'°C';
   document.getElementById('fps').innerText='FPS: '+d.fps;
