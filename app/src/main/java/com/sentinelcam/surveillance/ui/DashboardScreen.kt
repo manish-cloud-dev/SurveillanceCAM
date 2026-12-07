@@ -4,6 +4,7 @@ import androidx.camera.core.Preview
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,10 +71,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.sentinelcam.surveillance.data.MotionSensitivity
 import com.sentinelcam.surveillance.data.SurveillanceState
 import java.util.Locale
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     state: SurveillanceState,
+    availableModels: List<String>,
+    onModelChange: (String) -> Unit,
     onStartService: () -> Unit,
     onStopService: () -> Unit,
     onRestartService: () -> Unit,
@@ -161,6 +165,8 @@ fun DashboardScreen(
 
             DetectionAndQualityCard(
                 state = state,
+                availableModels = availableModels,
+                onModelChange = onModelChange,
                 onQualityChange = onQualityChange,
                 onSensitivityChange = onSensitivityChange,
                 onToggleHumans = onToggleHumans,
@@ -177,34 +183,6 @@ fun DashboardScreen(
         }
     }
 }
-@Composable
-fun ModelSelectorSection(
-    availableModels: List<String>,
-    selectedModel: String,
-    onModelSelected: (String) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "Detection Model",
-            style = MaterialTheme.typography.titleSmall
-        )
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            availableModels.forEach { fileName ->
-                // Clean display name: "efficientdet_lite2_int8.tflite" -> "efficientdet lite2 int8"
-                val label = fileName.removeSuffix(".tflite").replace("_", " ")
-                FilterChip(
-                    selected = fileName == selectedModel,
-                    onClick = { onModelSelected(fileName) },
-                    label = { Text(label) }
-                )
-            }
-        }
-    }
-}
-
 @Composable
 private fun StatusBannerCard(state: SurveillanceState) {
     val dotColor = when {
@@ -322,7 +300,7 @@ private fun PreviewCard(
                             shape = RoundedCornerShape(10.dp)
                         )
                 ) {
-                                        AndroidView(
+                    AndroidView(
                         factory = { ctx ->
                             PreviewView(ctx).apply {
                                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -360,7 +338,6 @@ private fun PreviewCard(
                     DisposableEffect(Unit) {
                         onDispose { onSurfaceProviderReady(null) }
                     }
-
                 }
             } else {
                 Text(
@@ -380,40 +357,48 @@ private fun ServiceControlCard(
     onStop: () -> Unit,
     onRestart: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Button(
-            onClick = onStart,
-            enabled = !isRunning,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(vertical = 12.dp)
-        ) {
-            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("Start")
-        }
-        Button(
-            onClick = onStop,
-            enabled = isRunning,
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(vertical = 12.dp)
-        ) {
-            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("Stop")
-        }
-        OutlinedButton(
-            onClick = onRestart,
-            enabled = isRunning,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(vertical = 12.dp)
-        ) {
-            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("Restart")
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Service Controls", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onStart,
+                    enabled = !isRunning,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp)
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Start", fontSize = 12.sp)
+                }
+                Button(
+                    onClick = onStop,
+                    enabled = isRunning,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp)
+                ) {
+                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Stop", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = onRestart,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Restart", fontSize = 12.sp)
+                }
+            }
         }
     }
 }
@@ -421,6 +406,8 @@ private fun ServiceControlCard(
 @Composable
 private fun DetectionAndQualityCard(
     state: SurveillanceState,
+    availableModels: List<String>,
+    onModelChange: (String) -> Unit,
     onQualityChange: (Int) -> Unit,
     onSensitivityChange: (MotionSensitivity) -> Unit,
     onToggleHumans: (Boolean) -> Unit,
@@ -463,6 +450,23 @@ private fun DetectionAndQualityCard(
             }
 
             if (isAnyAiEnabled) {
+                if (availableModels.isNotEmpty()) {
+                    Text("Detection Model", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        availableModels.forEach { fileName ->
+                            val label = fileName.removeSuffix(".tflite").replace("_", " ")
+                            FilterChip(
+                                selected = state.modelFile == fileName,
+                                onClick = { onModelChange(fileName) },
+                                label = { Text(label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+
                 Text("AI Confidence Sensitivity", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     MotionSensitivity.entries.forEach { level ->
@@ -490,7 +494,6 @@ private fun DetectionAndQualityCard(
         }
     }
 }
-
 @Composable
 private fun CredentialsCard(
     currentUsername: String,
