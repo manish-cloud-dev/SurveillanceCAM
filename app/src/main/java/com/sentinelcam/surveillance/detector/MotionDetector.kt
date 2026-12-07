@@ -3,13 +3,16 @@ package com.sentinelcam.surveillance.detector
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.objects.ObjectDetection
+import com.google.mlkit.vision.objects.ObjectDetector
+import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
 import com.sentinelcam.surveillance.data.MotionSensitivity
-import org.tensorflow.lite.support.image.TensorImage
-import org.tensorflow.lite.task.vision.detector.ObjectDetector
 import kotlin.math.abs
 
 data class DetectedTarget(
-    val category: String, // "HUMAN" or "VEHICLE"
+    val category: String,
     val rawLabel: String,
     val score: Float,
     val boundingBox: RectF
@@ -18,19 +21,16 @@ data class DetectedTarget(
 data class MotionResult(
     val isMotion: Boolean,
     val shouldSaveSnapshot: Boolean,
-    val primaryCategory: String, // "HUMAN", "VEHICLE", or ""
-    val targets: List<DetectedTarget> = emptyList()
+    val primaryCategory: String,
+    val targets: List<DetectedTarget> = emptyList(),
+    val frameWidth: Int = 0,
+    val frameHeight: Int = 0
 )
 
 class MotionDetector(
-    context: Context,
+    @Suppress("UNUSED_PARAMETER") context: Context,
     private val cooldownMs: Long = 5_000L
 ) {
-    companion object {
-        private const val MODEL_FILE = "efficientdet_lite2_int8.tflite"
-        private val VEHICLE_LABELS = setOf("car", "motorcycle", "bus", "truck", "bicycle")
-    }
-
     private var previousLuma: ByteArray? = null
     private var prevWidth: Int = 0
     private var prevHeight: Int = 0
@@ -40,13 +40,14 @@ class MotionDetector(
     @Volatile var detectVehicles: Boolean = false
     @Volatile var sensitivity: MotionSensitivity = MotionSensitivity.MEDIUM
 
-    private val objectDetector: ObjectDetector? = runCatching {
-        val options = ObjectDetector.ObjectDetectorOptions.builder()
-            .setMaxResults(6)
-            .setScoreThreshold(0.30f)
+    private val detector: ObjectDetector by lazy {
+        val options = ObjectDetectorOptions.Builder()
+            .setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
+            .enableMultipleObjects()
+            .enableClassification()
             .build()
-        ObjectDetector.createFromFileAndOptions(context, MODEL_FILE, options)
-    }.getOrNull()
+        ObjectDetection.getClient(options)
+    }
 
     fun reset() {
         previousLuma = null
@@ -55,7 +56,7 @@ class MotionDetector(
     }
 
     fun close() {
-        runCatching { objectDetector?.close() }
+        runCatching { detector.close() }
     }
 
     fun analyzeFrame(
@@ -67,42 +68,62 @@ class MotionDetector(
     ): MotionResult {
         val wantHumans = detectHumans
         val wantVehicles = detectVehicles
+        val frameW = rotatedBitmap.width
+        val frameH = rotatedBitmap.height
+
         if ((!wantHumans && !wantVehicles) || width <= 0 || height <= 0) {
             previousLuma = null
-            return MotionResult(isMotion = false, shouldSaveSnapshot = false, primaryCategory = "")
+            return MotionResult(false, false, "", frameWidth = frameW, frameHeight = frameH)
         }
 
-        // Step 1: Fast pixel-change gate to save CPU when scene is static
         if (!hasPixelMotion(yPlane, width, height)) {
-            return MotionResult(isMotion = false, shouldSaveSnapshot = false, primaryCategory = "")
+            return MotionResult(false, false, "", frameWidth = frameW, frameHeight = frameH)
         }
 
-        // Step 2: Run EfficientDet-Lite0 INT8 on active frames
-        val detector = objectDetector
-            ?: return MotionResult(isMotion = false, shouldSaveSnapshot = false, primaryCategory = "")
+        val inputImage = InputImage.fromBitmap(rotatedBitmap, 0)
+        val detectedObjects = runCatching {
+            Tasks.await(detector.process(inputImage))
+        }.getOrElse { emptyList() }
 
         val minConf = sensitivity.confidenceThreshold
-        val tensorImage = TensorImage.fromBitmap(rotatedBitmap)
-        val detections = detector.detect(tensorImage)
-
+        val frameArea = (frameW * frameH).toFloat().coerceAtLeast(1f)
         val matchedTargets = mutableListOf<DetectedTarget>()
-        for (det in detections) {
-            val topCat = det.categories.maxByOrNull { it.score } ?: continue
-            if (topCat.score < minConf) continue
-            val label = topCat.label.lowercase()
+
+        for (obj in detectedObjects) {
+            val box = RectF(obj.boundingBox)
+            val boxW = box.width()
+            val boxH = box.height()
+            val areaRatio = (boxW * boxH) / frameArea
+            if (areaRatio < 0.015f) continue
+
+            val topLabel = obj.labels.maxByOrNull { it.confidence }
+            val labelText = topLabel?.text?.lowercase() ?: ""
+            val score = topLabel?.confidence ?: 0.75f
+            if (topLabel != null && score < minConf) continue
+
+            val isHumanShape = labelText == "fashion good" ||
+                labelText == "person" ||
+                (labelText.isEmpty() && boxH >= boxW * 0.85f)
+
+            val isVehicleShape = labelText == "vehicle" ||
+                (labelText.isEmpty() && boxW > boxH * 1.35f && areaRatio > 0.06f)
 
             when {
-                wantHumans && label == "person" -> {
-                    matchedTargets.add(DetectedTarget("HUMAN", label, topCat.score, det.boundingBox))
+                wantHumans && isHumanShape -> {
+                    matchedTargets.add(
+                        DetectedTarget("HUMAN", labelText.ifEmpty { "person" }, score, box)
+                    )
                 }
-                wantVehicles && label in VEHICLE_LABELS -> {
-                    matchedTargets.add(DetectedTarget("VEHICLE", label, topCat.score, det.boundingBox))
+                wantVehicles && isVehicleShape -> {
+                    matchedTargets.add(
+                        DetectedTarget("VEHICLE", labelText.ifEmpty { "vehicle" }, score, box)
+                    )
                 }
             }
         }
 
         if (matchedTargets.isEmpty()) {
-            return MotionResult(isMotion = false, shouldSaveSnapshot = false, primaryCategory = "")
+            return MotionResult(false, false, "", frameWidth = frameW, frameHeight = frameH)
         }
 
         val primary = if (matchedTargets.any { it.category == "HUMAN" }) "HUMAN" else "VEHICLE"
@@ -115,7 +136,9 @@ class MotionDetector(
             isMotion = true,
             shouldSaveSnapshot = canSave,
             primaryCategory = primary,
-            targets = matchedTargets
+            targets = matchedTargets,
+            frameWidth = frameW,
+            frameHeight = frameH
         )
     }
 
