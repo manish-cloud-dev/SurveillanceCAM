@@ -10,7 +10,7 @@ import java.util.Locale
 
 object MediaStoreHelper {
 
-    private const val ALBUM_FOLDER = "Pictures/SurveillanceCam"
+    private val ROOT_FOLDER = "${Environment.DIRECTORY_DOWNLOADS}/SurveillanceCam"
 
     fun saveJpegSnapshot(
         context: Context,
@@ -18,18 +18,24 @@ object MediaStoreHelper {
         prefix: String = "MOTION"
     ): Boolean {
         if (jpegBytes.isEmpty()) return false
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+
+        val now = Date()
+        val dateFolder = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+        val hourFolder = SimpleDateFormat("HH", Locale.US).format(now)
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(now)
+
+        val relativeFolder = "$ROOT_FOLDER/$dateFolder/$hourFolder"
         val filename = "${prefix}_$timestamp.jpg"
 
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, ALBUM_FOLDER)
-            put(MediaStore.Images.Media.IS_PENDING, 1)
+            put(MediaStore.Downloads.DISPLAY_NAME, filename)
+            put(MediaStore.Downloads.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Downloads.RELATIVE_PATH, relativeFolder)
+            put(MediaStore.Downloads.IS_PENDING, 1)
         }
 
         val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: return false
 
         return try {
@@ -38,7 +44,7 @@ object MediaStoreHelper {
                 stream.flush()
             }
             values.clear()
-            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
             true
         } catch (e: Exception) {
@@ -47,4 +53,3 @@ object MediaStoreHelper {
         }
     }
 }
-

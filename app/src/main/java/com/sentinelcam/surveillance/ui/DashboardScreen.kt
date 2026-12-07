@@ -45,6 +45,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -354,22 +355,57 @@ private fun DetectionAndQualityCard(
     onQualityChange: (Int) -> Unit,
     onSensitivityChange: (MotionSensitivity) -> Unit
 ) {
+    var lastActiveSensitivity by remember {
+        mutableStateOf(
+            if (state.sensitivity != MotionSensitivity.OFF) state.sensitivity else MotionSensitivity.MEDIUM
+        )
+    }
+    if (state.sensitivity != MotionSensitivity.OFF) {
+        lastActiveSensitivity = state.sensitivity
+    }
+
+    val isMotionEnabled = state.sensitivity != MotionSensitivity.OFF
+
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Motion Detection Sensitivity", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MotionSensitivity.entries.forEach { level ->
-                    FilterChip(
-                        selected = state.sensitivity == level,
-                        onClick = { onSensitivityChange(level) },
-                        label = { Text(level.label, fontSize = 12.sp) }
-                    )
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Motion Detection", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Switch(
+                    checked = isMotionEnabled,
+                    onCheckedChange = { enabled ->
+                        onSensitivityChange(if (enabled) lastActiveSensitivity else MotionSensitivity.OFF)
+                    }
+                )
             }
+
+            if (isMotionEnabled) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MotionSensitivity.entries
+                        .filter { it != MotionSensitivity.OFF }
+                        .forEach { level ->
+                            FilterChip(
+                                selected = state.sensitivity == level,
+                                onClick = { onSensitivityChange(level) },
+                                label = { Text(level.label, fontSize = 12.sp) }
+                            )
+                        }
+                }
+            } else {
+                Text(
+                    text = "Motion auto-snapshots paused (saved to Pictures/SurveillanceCam/YYYY-MM-DD/HH)",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Text("Stream JPEG Quality: ${state.jpegQuality}%", fontSize = 13.sp)
             Slider(
                 value = state.jpegQuality.toFloat(),

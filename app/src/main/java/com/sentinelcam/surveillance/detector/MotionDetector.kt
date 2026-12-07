@@ -12,7 +12,7 @@ class MotionDetector(
     private var lastTriggerTime: Long = 0L
 
     @Volatile
-    var sensitivity: MotionSensitivity = MotionSensitivity.MEDIUM
+    var sensitivity: MotionSensitivity = MotionSensitivity.OFF
 
     fun reset() {
         previousLuma = null
