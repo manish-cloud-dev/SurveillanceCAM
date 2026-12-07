@@ -150,7 +150,7 @@ class MainActivity : ComponentActivity() {
         if (!pm.isIgnoringBatteryOptimizations(packageName)) {
             runCatching {
                 val intent = Intent(
-                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMATIONS,
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                     Uri.parse("package:$packageName")
                 )
                 startActivity(intent)
