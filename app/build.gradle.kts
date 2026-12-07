@@ -68,6 +68,6 @@ dependencies {
     implementation(libs.androidx.camera.view)
 
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.tensorflow.lite.task.vision)
-
+    implementation(libs.mlkit.object.detection)
 }
+
