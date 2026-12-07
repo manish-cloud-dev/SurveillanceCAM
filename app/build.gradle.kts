@@ -40,6 +40,11 @@ android {
     buildFeatures {
         compose = true
     }
+    
+    androidResources {
+        noCompress += "tflite"
+    }
+
 }
 
 dependencies {
@@ -63,4 +68,6 @@ dependencies {
     implementation(libs.androidx.camera.view)
 
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.tensorflow.lite.task.vision)
+
 }
