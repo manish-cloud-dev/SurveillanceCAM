@@ -152,6 +152,20 @@ class MainActivity : ComponentActivity() {
         bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
     }
 
+    private fun requestBatteryOptimizationExemption() {
+         val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+         if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+             runCatching {
+                val intent = Intent(
+                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                android.net.Uri.parse("package:$packageName")
+              )
+              startActivity(intent)
+             }
+         }
+    }
+
+
     private fun quitAppCompletely() {
         if (isBound) {
             runCatching { unbindService(serviceConnection) }
