@@ -9,7 +9,7 @@ camerax = "1.4.1"
 splashscreen = "1.0.1"
 coroutines = "1.10.1"
 materialIcons = "1.7.6"
-mlkitCustomObjectDetection = "17.0.2"
+litert = "1.4.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -31,7 +31,8 @@ androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycl
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
-google-mlkit-objectdetection-custom = { group = "com.google.mlkit", name = "object-detection-custom", version.ref = "mlkitCustomObjectDetection" }
+google-ai-litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
+google-ai-litert-support = { group = "com.google.ai.edge.litert", name = "litert-support", version.ref = "litert" }
 
 
 [plugins]
