@@ -11,7 +11,7 @@ enum class MotionSensitivity(val label: String, val threshold: Float) {
 
     companion object {
         fun fromOrdinal(ordinal: Int): MotionSensitivity =
-            entries.getOrElse(ordinal) { MEDIUM }
+            entries.getOrElse(ordinal) { OFF }
     }
 }
 
@@ -24,7 +24,7 @@ data class SurveillanceState(
     val isFrontCamera: Boolean = false,
     val isTorchOn: Boolean = false,
     val jpegQuality: Int = 75,
-    val sensitivity: MotionSensitivity = MotionSensitivity.MEDIUM,
+    val sensitivity: MotionSensitivity = MotionSensitivity.OFF,
     val motionDetected: Boolean = false,
     val lastMotionTimestamp: Long = 0L,
     val snapshotsTaken: Int = 0,
@@ -55,7 +55,7 @@ class SurveillancePrefs(context: Context) {
         set(value) = prefs.edit().putInt("jpeg_quality", value.coerceIn(20, 95)).apply()
 
     var sensitivity: MotionSensitivity
-        get() = MotionSensitivity.fromOrdinal(prefs.getInt("motion_sens", MotionSensitivity.MEDIUM.ordinal))
+        get() = MotionSensitivity.fromOrdinal(prefs.getInt("motion_sens", MotionSensitivity.OFF.ordinal))
         set(value) = prefs.edit().putInt("motion_sens", value.ordinal).apply()
 
     var isFrontCamera: Boolean
