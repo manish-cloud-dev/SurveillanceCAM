@@ -9,7 +9,7 @@ import java.util.Locale
 
 object MediaStoreHelper {
 
-    private const val ROOT_FOLDER = "Pictures/SurveillanceCam"
+    private const val ROOT_FOLDER = "Downloads/SurveillanceCam"
 
     fun saveJpegSnapshot(
         context: Context,
