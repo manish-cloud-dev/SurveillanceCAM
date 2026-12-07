@@ -3,8 +3,9 @@ package com.sentinelcam.surveillance.detector
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
-import org.tensorflow.lite.Interpreter
 import com.sentinelcam.surveillance.data.MotionSensitivity
+import org.tensorflow.lite.DataType
+import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -33,13 +34,7 @@ class MotionDetector(
 ) {
     companion object {
         private const val MODEL_FILE = "efficientdet_lite2_int8.tflite"
-        private val VEHICLE_IDS = mapOf(
-            1 to "bicycle",
-            2 to "car",
-            3 to "motorcycle",
-            5 to "bus",
-            7 to "truck"
-        )
+        private val VEHICLE_IDS = mapOf(1 to "bicycle", 2 to "car", 3 to "motorcycle", 5 to "bus", 7 to "truck")
     }
 
     private var lastTriggerTime: Long = 0L
@@ -57,35 +52,26 @@ class MotionDetector(
             val model = loadModelBuffer(MODEL_FILE)
             val opts = Interpreter.Options().apply { setNumThreads(4) }
             Interpreter(model, opts).also { interp ->
-                val shape = interp.getInputTensor(0).shape() // [1, H, W, 3]
+                val shape = interp.getInputTensor(0).shape()
                 if (shape.size >= 3) {
                     inputHeight = shape[1]
                     inputWidth = shape[2]
                 }
-                inputBuffer = ByteBuffer.allocateDirect(inputWidth * inputHeight * 3)
-                    .order(ByteOrder.nativeOrder())
             }
         }.onFailure { e ->
-            initError = "MODEL_ERR:${e.javaClass.simpleName}"
+            initError = "INIT_ERR:${e.javaClass.simpleName}:${e.message?.take(35)}"
         }.getOrNull()
     }
 
     private fun loadModelBuffer(assetName: String): MappedByteBuffer {
         val afd = context.assets.openFd(assetName)
         return FileInputStream(afd.fileDescriptor).channel.map(
-            FileChannel.MapMode.READ_ONLY,
-            afd.startOffset,
-            afd.declaredLength
+            FileChannel.MapMode.READ_ONLY, afd.startOffset, afd.declaredLength
         )
     }
 
-    fun reset() {
-        lastTriggerTime = 0L
-    }
-
-    fun close() {
-        runCatching { interpreter?.close() }
-    }
+    fun reset() { lastTriggerTime = 0L }
+    fun close() { runCatching { interpreter?.close() } }
 
     fun analyzeFrame(
         @Suppress("UNUSED_PARAMETER") yPlane: ByteArray,
@@ -104,19 +90,16 @@ class MotionDetector(
         }
 
         val interp = interpreter ?: return MotionResult(
-            isMotion = false,
-            shouldSaveSnapshot = false,
-            primaryCategory = initError ?: "MODEL_NULL",
-            frameWidth = frameW,
-            frameHeight = frameH
+            true, false, initError ?: "MODEL_NULL", frameWidth = frameW, frameHeight = frameH
         )
 
-        val buf = fillInputBuffer(rotatedBitmap)
+        val isFloatInput = interp.getInputTensor(0).dataType() == DataType.FLOAT32
+        val buf = fillInputBuffer(rotatedBitmap, isFloatInput)
+
         val outCount = interp.outputTensorCount
         val outputs = HashMap<Int, Any>(outCount)
-        var boxIdx = 0
-        var clsIdx = 1
-        var scrIdx = 2
+        var boxIdx = -1
+        val oneDIndices = mutableListOf<Int>()
 
         for (i in 0 until outCount) {
             val shape = interp.getOutputTensor(i).shape()
@@ -126,29 +109,36 @@ class MotionDetector(
                     outputs[i] = Array(1) { Array(shape[1]) { FloatArray(4) } }
                 }
                 shape.size == 2 -> {
+                    oneDIndices.add(i)
                     outputs[i] = Array(1) { FloatArray(shape[1]) }
                 }
-                else -> {
-                    outputs[i] = FloatArray(1)
-                }
+                else -> outputs[i] = FloatArray(1)
             }
         }
 
-        runCatching { interp.runForMultipleInputsOutputs(arrayOf(buf), outputs) }
-            .onFailure { return MotionResult(false, false, "", frameWidth = frameW, frameHeight = frameH) }
+        val runErr = runCatching { interp.runForMultipleInputsOutputs(arrayOf(buf), outputs) }.exceptionOrNull()
+        if (runErr != null) {
+            return MotionResult(
+                true, false, "RUN_ERR:${runErr.javaClass.simpleName}:${runErr.message?.take(40)}",
+                frameWidth = frameW, frameHeight = frameH
+            )
+        }
 
-        val oneDIndices = (0 until outCount).filter { interp.getOutputTensor(it).shape().size == 2 }
-        if (oneDIndices.size >= 2) {
-            clsIdx = oneDIndices[0]
-            scrIdx = oneDIndices[1]
+        if (boxIdx == -1 || oneDIndices.size < 2) {
+            return MotionResult(true, false, "SHAPE_ERR:out=$outCount", frameWidth = frameW, frameHeight = frameH)
         }
 
         @Suppress("UNCHECKED_CAST")
-        val boxes = (outputs[boxIdx] as? Array<Array<FloatArray>>)?.get(0) ?: return MotionResult(false, false, "")
+        val boxes = (outputs[boxIdx] as Array<Array<FloatArray>>)[0]
         @Suppress("UNCHECKED_CAST")
-        val classes = (outputs[clsIdx] as? Array<FloatArray>)?.get(0) ?: return MotionResult(false, false, "")
+        val arrA = (outputs[oneDIndices[0]] as Array<FloatArray>)[0]
         @Suppress("UNCHECKED_CAST")
-        val scores = (outputs[scrIdx] as? Array<FloatArray>)?.get(0) ?: return MotionResult(false, false, "")
+        val arrB = (outputs[oneDIndices[1]] as Array<FloatArray>)[0]
+
+        // Auto-detect which 1D tensor holds classes (>1.0 values) vs scores (0.0..1.0)
+        val aIsClass = arrA.any { it > 1.0f }
+        val classes = if (aIsClass) arrA else arrB
+        val scores = if (aIsClass) arrB else arrA
 
         val minConf = sensitivity.confidenceThreshold
         val matchedTargets = mutableListOf<DetectedTarget>()
@@ -158,7 +148,7 @@ class MotionDetector(
             if (score < minConf || score > 1.0f) continue
 
             val classId = classes[i].toInt()
-            val rawBox = boxes[i] // [top, left, bottom, right] normalized 0..1
+            val rawBox = boxes[i]
             val rect = RectF(
                 (rawBox[1] * frameW).coerceIn(0f, frameW.toFloat()),
                 (rawBox[0] * frameH).coerceIn(0f, frameH.toFloat()),
@@ -168,12 +158,9 @@ class MotionDetector(
             if (rect.width() <= 4f || rect.height() <= 4f) continue
 
             when {
-                wantHumans && classId == 0 -> {
-                    matchedTargets.add(DetectedTarget("HUMAN", "person", score, rect))
-                }
+                wantHumans && classId == 0 -> matchedTargets.add(DetectedTarget("HUMAN", "person", score, rect))
                 wantVehicles && classId in VEHICLE_IDS -> {
-                    val label = VEHICLE_IDS[classId] ?: "vehicle"
-                    matchedTargets.add(DetectedTarget("VEHICLE", label, score, rect))
+                    matchedTargets.add(DetectedTarget("VEHICLE", VEHICLE_IDS[classId] ?: "vehicle", score, rect))
                 }
             }
         }
@@ -184,29 +171,18 @@ class MotionDetector(
 
         val primary = if (matchedTargets.any { it.category == "HUMAN" }) "HUMAN" else "VEHICLE"
         val canSave = (nowMs - lastTriggerTime >= cooldownMs)
-        if (canSave) {
-            lastTriggerTime = nowMs
-        }
+        if (canSave) lastTriggerTime = nowMs
 
-        return MotionResult(
-            isMotion = true,
-            shouldSaveSnapshot = canSave,
-            primaryCategory = primary,
-            targets = matchedTargets,
-            frameWidth = frameW,
-            frameHeight = frameH
-        )
+        return MotionResult(true, canSave, primary, matchedTargets, frameW, frameH)
     }
 
-    private fun fillInputBuffer(bitmap: Bitmap): ByteBuffer {
-        val scaled = if (bitmap.width == inputWidth && bitmap.height == inputHeight) {
-            bitmap
-        } else {
-            Bitmap.createScaledBitmap(bitmap, inputWidth, inputHeight, true)
-        }
+    private fun fillInputBuffer(bitmap: Bitmap, isFloat: Boolean): ByteBuffer {
+        val scaled = if (bitmap.width == inputWidth && bitmap.height == inputHeight) bitmap
+        else Bitmap.createScaledBitmap(bitmap, inputWidth, inputHeight, true)
 
-        val buf = inputBuffer ?: ByteBuffer.allocateDirect(inputWidth * inputHeight * 3)
-            .order(ByteOrder.nativeOrder()).also { inputBuffer = it }
+        val neededBytes = inputWidth * inputHeight * 3 * (if (isFloat) 4 else 1)
+        val buf = if (inputBuffer?.capacity() == neededBytes) inputBuffer!!
+        else ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder()).also { inputBuffer = it }
         buf.rewind()
 
         val pixels = IntArray(inputWidth * inputHeight)
@@ -214,9 +190,18 @@ class MotionDetector(
         if (scaled !== bitmap) scaled.recycle()
 
         for (px in pixels) {
-            buf.put(((px shr 16) and 0xFF).toByte())
-            buf.put(((px shr 8) and 0xFF).toByte())
-            buf.put((px and 0xFF).toByte())
+            val r = (px shr 16) and 0xFF
+            val g = (px shr 8) and 0xFF
+            val b = px and 0xFF
+            if (isFloat) {
+                buf.putFloat(r / 255.0f)
+                buf.putFloat(g / 255.0f)
+                buf.putFloat(b / 255.0f)
+            } else {
+                buf.put(r.toByte())
+                buf.put(g.toByte())
+                buf.put(b.toByte())
+            }
         }
         buf.rewind()
         return buf
