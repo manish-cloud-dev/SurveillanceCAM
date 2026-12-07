@@ -42,6 +42,7 @@ data class SurveillanceState(
     val password: String = "sentinel123",
     val isPreviewVisible: Boolean = true,
     val isStealthMode: Boolean = false
+    val modelFile: String = "efficientdet_lite0.tflite"
 )
 
 class SurveillancePrefs(context: Context) {
